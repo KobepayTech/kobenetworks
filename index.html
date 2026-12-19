@@ -23,23 +23,26 @@ const go=i=>{page=i;render();scrollTo(0,0)},btn=(label,action,cls='blue')=>'<but
 function render(){
 menu.innerHTML='<div class="brand">'+brand+'</div>'+pages.map((p,i)=>btn(icon(i+1)+p,'go('+i+')','nav '+(page===i?'active':''))).join('')+'<div class="bottom"><p>Kobetech</p><small>Operator · Tanzania</small></div>';
 let os=db.orders.filter(o=>o.site===site),live=os.filter(active),today=os.filter(o=>date(o.at)===date(now())),rs=db.routers.filter(r=>r[1]===site),sales=os.filter(o=>!o.code);
-let top=row('<div class="brand mobile">'+brand+'</div><div class="row">'+select(sites,site,'site=+this.value;render()')+tag('Demo data',false)+'</div>',page===6?btn('Back to console','go(0)',''):btn(icon(7)+' Customer portal','go(6)',''));
+let top=row('<div class="brand mobile">'+brand+'</div><div class="row">'+select(sites,site,'site=+this.value;render()')+tag(page===2||page===6?'Operator console':'Demo data',false)+'</div>',page===6?btn('Back to console','go(0)',''):btn(icon(7)+' Customer portal','go(6)',''));
 let action=[btn('＋ New voucher','voucher()'),'','',btn('＋ Add package','packageForm()'),btn('＋ New voucher','voucher()'),btn('＋ Add router','routerForm()')];
-let html=top+'<header>'+row('<div><h1>'+pages[page]+'</h1><p>'+sites[site]+' · '+date(now())+' · East Africa Time</p></div>',action[page]||'')+'</header>';
+let html=top+'<header>'+row('<div><h1>'+pages[page]+'</h1><p>'+sites[site]+' · '+date(now())+' · East Africa Time</p></div>',page===2?tag('Demo sales below',false):action[page]||'')+'</header>';
 function transactions(list){return table(['Customer','Package','Payment','Date','Amount (TZS)'],list.map(o=>[o.phone,esc(o.plan[0]),o.method,date(o.at)+' · '+time(o.at),'<b>'+money(o.plan[3])+'</b>']))}
 if(page===0){
 let stats=[['Revenue today',money(sum(today)),'TZS collected',3,'#315cf5'],['Online now',live.length,'Active sessions',2,'#058768'],['Payments today',today.filter(o=>!o.code).length,'Successful sales',5,'#964ada'],['Routers online',rs.filter(r=>r[2]).length+' / '+rs.length,'At this location',6,'#e48726']];
 let days=Array.from({length:7},(_,i)=>now()-(6-i)*day),vals=days.map(t=>sum(os.filter(o=>date(t)===date(o.at))));
 html+='<div class="grid">'+stats.map(([a,b,c,i,color])=>'<article>'+row(a,'<span class="icon" style="background:'+color+'12;color:'+color+'">'+icon(i)+'</span>')+'<div class="metric">'+b+'</div><small>'+c+'</small></article>').join('')+'</div><div class="split"><article>'+row('<h2>Revenue</h2>','<small>Last 7 days · TZS</small>')+'<div class="metric">'+money(sum(os.filter(o=>days.some(t=>date(t)===date(o.at)))))+'</div><div class="chart">'+days.map((t,i)=>'<div class="bar" title="'+money(vals[i])+' TZS"><small>'+ +(vals[i]/1000).toFixed(1)+'k</small><div style="height:'+Math.max(2,140*vals[i]/Math.max(...vals,1))+'px"></div><small>'+fmt(t,{weekday:'short'})+'</small></div>').join('')+'</div></article><article>'+row('<h2>Package sales</h2>','<small>Today</small>')+'<br>'+db.plans.map(pl=>[pl,today.filter(o=>o.plan[0]===pl[0]&&!o.code).length]).sort((a,b)=>b[1]-a[1]).slice(0,4).map(([pl,n])=>'<div class="line">'+row('<b>'+esc(pl[0])+'</b>','<span>'+n+' sold</span>')+'<div style="background:#eff2f8;border-radius:6px;margin-top:9px"><div style="height:6px;border-radius:6px;background:#315cf5;width:'+n*100/Math.max(1,stats[2][1])+'%"></div></div></div>').join('')+'</article></div><article>'+row('<h2>Recent payments</h2>',btn('View all →','go(2)','link'))+transactions(sales.slice(0,5))+'</article>'}
 if(page===1)html+='<article>'+row('<h2>Customer sessions</h2>','<input placeholder="Search phone" oninput="filterRows(this.value)">')+table(['Phone','Package','Expires','Status',''],os.map(o=>[o.phone,esc(o.plan[0]),date(end(o))+' '+time(end(o)),tag(active(o)?'Online':end(o)<=now()?'Expired':'Offline',active(o)),active(o)?btn('Disconnect','stopSession('+db.orders.indexOf(o)+')','link'):'']))+'</article>';
-if(page===2)html+='<article>'+row('<h2>Payment history</h2>','<input placeholder="Search payments" oninput="filterRows(this.value)">')+transactions(sales)+'</article>';
+if(page===2)html+='<article>'+row('<h2>Demo payment history</h2>','<input placeholder="Search payments" oninput="filterRows(this.value)">')+transactions(sales)+'</article>';
 if(page===3)html+='<article><p>Packages apply to all locations.</p>'+table(['Package','Duration','Speed','Price (TZS)',''],db.plans.map(([n,h,s,p],i)=>[esc(n),h+' hours',s+' Mbps',money(p),btn('Edit','packageForm('+i+')','link')]))+'</article>';
 if(page===4)html+='<article><p>Complimentary codes are valid once at this location. Test one in the customer portal.</p>'+table(['Voucher','Package','Status'],db.codes.filter(c=>c.site===site).map(c=>['<b>'+c.key+'</b>',esc(c.plan[0]),tag(c.used?'Used':'Available',!c.used)]))+'</article>';
 if(page===5)html+='<article><p>Simulated MikroTik inventory. No router credentials are needed.</p>'+table(['Router','Location','Status'],rs.map(r=>[esc(r[0]),sites[site],tag(r[2]?'Online':'Awaiting pairing',r[2])]))+'</article>';
 if(page===6){
 let last=db.orders.find(o=>o.at===db.last&&o.site===site);
-html=top+'<article class="portal"><div class="brand" style="justify-content:center;margin-bottom:18px">'+brand+'</div><center><p>'+sites[site]+' · Guest WiFi</p></center><br>'+(last&&active(last)?'<div class="line">'+tag('Simulated session active',true)+'<h2 style="margin:12px 0">'+esc(last.plan[0])+' · '+last.plan[2]+' Mbps</h2><p>Expires '+date(end(last))+' at '+time(end(last))+' EAT</p><br>'+btn('Try another customer','db.last=null;save()','')+'</div>':'<h2>Choose your WiFi pass</h2>'+db.plans.map(([n,h,s,p],i)=>btn(row('<div><b>'+esc(n)+'</b><p>'+h+' hours · '+s+' Mbps</p></div>','<b>TZS '+money(p)+'</b>'),'checkout('+i+')','plan')).join('')+'<br><br>'+btn('Use a voucher','redeem()','link'))+'<p style="margin-top:18px">Preview only. No money is charged or internet access granted.</p></article>'}
-app.innerHTML=html}
+html=top+'<article class="portal"><div class="brand" style="justify-content:center;margin-bottom:18px">'+brand+'</div><center><p>'+sites[site]+' · Guest WiFi</p></center><br>'+(last&&active(last)?'<div class="line">'+tag('Simulated session active',true)+'<h2 style="margin:12px 0">'+esc(last.plan[0])+' · '+last.plan[2]+' Mbps</h2><p>Expires '+date(end(last))+' at '+time(end(last))+' EAT</p><br>'+btn('Try another customer','db.last=null;save()','')+'</div>':'<h2>Choose a demo WiFi pass</h2>'+db.plans.map(([n,h,s,p],i)=>btn(row('<div><b>'+esc(n)+'</b><p>'+h+' hours · '+s+' Mbps</p></div>','<b>TZS '+money(p)+'</b>'),'checkout('+i+')','plan')).join('')+'<br><br>'+btn('Use a voucher','redeem()','link'))+'<p style="margin-top:18px">Preview only. No money is charged or internet access granted.</p></article>'}
+if(page===2||page===6)html=html.replace(page===2?'<article>':'<article class="portal">','<article id="palmBox" style="margin:18px auto;max-width:'+(page===6?'470px':'100%')+'">Checking PalmPesa…</article>$&')
+app.innerHTML=html
+clearTimeout(palmTimer)
+if(page===2||page===6)palmPanel()}
 function filterRows(q){document.querySelectorAll('tbody tr').forEach(r=>r.hidden=!r.textContent.toLowerCase().includes(q.toLowerCase()))}
 function stopSession(i){if(confirm('Disconnect this simulated session?')){db.orders[i].off=true;save()}}
 function ask(title,fields,submit,fn){
@@ -53,5 +56,52 @@ const phone='<label>Test mobile number<input type="tel" required pattern="0[67][
 function connect(n,plan,method,code){db.last=now();db.orders.unshift({site,plan,method,at:db.last,phone:n.slice(0,2)+'•• •• '+n.slice(-4),code})}
 function checkout(i){let pl=db.plans[i];ask(esc(pl[0])+' · TZS '+money(pl[3]),phone+'<label>Payment method<select><option>M-Pesa</option><option>Airtel Money</option><option>Mixx by Yas</option><option>KobePay</option></select></label><p>Simulation only. Use a test number.</p>','Simulate successful payment',([n,m])=>{connect(n,pl,m,false)})}
 function redeem(){ask('Redeem voucher',phone+field('Voucher code'),'Activate demo pass',([n,k])=>{let c=db.codes.find(x=>x.site===site&&!x.used&&x.key===k.toUpperCase());if(!c)return 'Invalid or already used at this location';c.used=true;connect(n,c.plan,'Voucher',true)})}
+let palmTimer
+async function palmAPI(suffix='',data){
+ const r=await fetch('/api/palm'+suffix,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{cache:'no-store'})
+ if(!r.headers.get('Content-Type')?.includes('application/json'))throw Error('Open the hosted console to use PalmPesa.')
+ let result=await r.json()
+ if(!r.ok)throw Error(result.error)
+ return result
+}
+async function palmPanel(){
+ clearTimeout(palmTimer)
+ const box=document.getElementById('palmBox')
+ if(!box)return
+ try{
+ let a=await palmAPI(),orders=a.records.filter(o=>o.site===site)
+ box.innerHTML=row('<h2>PalmPesa · '+sites[site]+'</h2>',tag(a.ready?'Configured':'Setup required',a.ready))+
+ '<p style="margin:12px 0">'+(a.ready?'These are real payment requests. WiFi activation is still manual.':'Live collection is off. '+(!a.token?'Add the PALMPESA_API_TOKEN secret. ':'')+(!a.callback?'Set PALMPESA_CALLBACK_URL to your public HTTPS receiver. ':'')+'No money will be requested.')+'</p>'+
+ (a.ready?btn('Request payment','palmForm()'):'')+btn('Refresh status','palmPanel()','link')+
+ '<p>Recent merchant orders · Separate from demo sales</p>'+table(['Order','Package','TZS','Status',''],orders.map(o=>[esc(o.id),esc(o.plan),money(o.amount),tag(esc(o.state),!!o.verified),o.provider&&!o.verified?btn('Check','checkPalm('+JSON.stringify(o.id).replaceAll('"','&quot;')+')','link'):'']))+'<p id="palmNote"></p>'
+ if(a.ready){let next=orders.find(o=>o.provider&&['INITIATING','PENDING','AMBIGUOUS'].includes(o.state)&&Date.now()-o.created<180000)
+ if(next)palmTimer=setTimeout(()=>checkPalm(next.id),8000)}
+ }catch(e){box.textContent='PalmPesa unavailable. '+e.message}
+}
+async function checkPalm(id){
+ try{await palmAPI('/check',{id});await palmPanel()}catch(e){let el=document.getElementById('palmNote');if(el)el.textContent=e.message}
+}
+async function palmForm(){
+ const locationIndex=site
+ try{
+ let a=await palmAPI()
+ if(!a.ready||locationIndex!==site)return
+ let id='KW-'+crypto.randomUUID()
+ modal.innerHTML=row('<h2>Collect with PalmPesa</h2>',btn('✕','modal.close()','link'))+'<form><p>'+sites[site]+' · Live rates are separate from demo packages.</p><label>WiFi pass'+select(a.plans.map(([n,p])=>n+' · TZS '+money(p)),0,'')+'</label>'+field('Customer name')+'<label>Email<input required type="email" maxlength="254"></label><label>Mobile number<input required type="tel" pattern="0[67][0-9]{8}"></label><p>A real mobile money prompt will be sent. Only request payment with customer consent. Internet access must be provided manually.</p><small>'+id+'</small><p id="palmError"></p><button class="blue">Send real payment request</button></form>'
+ let form=modal.querySelector('form')
+ form.onsubmit=async ev=>{
+ ev.preventDefault()
+ let [plan,name,email,phone]=[...form.querySelectorAll('input,select')].map(el=>el.value.trim())
+ let button=form.querySelector('button')
+ button.disabled=true
+ try{let o=await palmAPI('/start',{id,site:locationIndex,plan:+plan,name,email,phone})
+ if(form.isConnected)modal.close()
+ await checkPalm(o.id)
+ }catch(e){form.querySelector('p').textContent=e.message+' Retry here with the same order ID. Check your merchant account before starting a new order.';button.disabled=false}
+ }
+ modal.showModal()
+ }catch(e){alert(e.message)}
+}
+
 render();setInterval(()=>{if(!modal.open&&!app.querySelector('input:focus'))render()},60000)
 </script></html>

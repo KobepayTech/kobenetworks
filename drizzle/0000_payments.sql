@@ -1,0 +1,6 @@
+CREATE TABLE payments (
+ id TEXT PRIMARY KEY, provider TEXT UNIQUE, site INTEGER NOT NULL,
+ plan TEXT NOT NULL, amount INTEGER NOT NULL, fingerprint TEXT NOT NULL,
+ state TEXT NOT NULL, created INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0,
+ verified INTEGER
+);
