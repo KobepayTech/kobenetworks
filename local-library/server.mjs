@@ -1,5 +1,5 @@
 import http from 'node:http';
-import {createHash} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 import {createReadStream} from 'node:fs';
 import {readFile,realpath,stat} from 'node:fs/promises';
 import {resolve,dirname,join} from 'node:path';
@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {pipeline} from 'node:stream/promises';
 
 const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff',
-  'Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"};
+  'Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; media-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'"};
 const cookie='kw_library';
 export const digest=code=>createHash('sha256').update(code).digest('hex');
 const passPattern=/^[a-f0-9]{48}$/;
@@ -15,8 +15,31 @@ const idPattern=/^[a-z0-9][a-z0-9-]{0,59}$/;
 const safeFile=/^[a-zA-Z0-9][a-zA-Z0-9 _.-]{0,175}\.mp4$/i;
 const escape=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const send=(res,status,body='',extra={})=>{res.writeHead(status,{...headers,'Content-Type':'text/plain; charset=utf-8',...extra});res.end(body);};
-const page=(inner)=>`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>KobeWiFi Local Library</title><style>body{font:16px system-ui;margin:0;background:#f4f6fa;color:#172338}main{max-width:34rem;margin:8vh auto;padding:1.4rem}article{background:white;padding:1.25rem;border-radius:1rem;margin:1rem 0}a,button{background:#214baf;color:white;border:0;border-radius:.6rem;padding:.7rem 1rem;display:inline-block;text-decoration:none;font:inherit}input{width:100%;box-sizing:border-box;font:inherit;margin:.6rem 0 1rem;padding:.6rem}small{color:#526172}</style><main><small>KOBEWIFI · LOCAL LIBRARY</small>${inner}</main></html>`;
-const login='<h1>Local downloads</h1><p>Included with an active KobeWiFi pass. No separate download charge.</p><article><form method="post" action="/claim"><label>Library code<input name="code" required maxlength="48" autocomplete="off" spellcheck="false"></label><button>Open library</button></form></article>';
+const page=(inner)=>`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>KobeWiFi Cinema</title><style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{font:16px system-ui;margin:0;background:#101012;color:#fff}
+main{max-width:72rem;margin:auto;padding:clamp(1rem,4vw,3rem)}header{display:flex;align-items:center;justify-content:space-between;gap:1rem;margin-bottom:1.5rem}
+small,.muted{color:#bdbdc5}h1{font-size:clamp(2rem,5vw,4rem);margin:.4rem 0}p{line-height:1.55}
+.hero,.sign-in{border-radius:1.2rem;padding:clamp(1.2rem,5vw,3rem);background:linear-gradient(120deg,#33232c,#19191e 70%);margin:0 0 1.75rem}.sign-in{max-width:34rem}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:1rem}.card{border-radius:1rem;overflow:hidden;background:#1e1e22;padding-bottom:1rem}.card a.title{display:block;color:#fff;padding:0 1rem;font-weight:700}.card p{margin:.4rem 1rem}.cover{display:grid;place-content:center;aspect-ratio:16/9;color:#fff;background:linear-gradient(135deg,#472746,#183354);overflow:hidden;margin-bottom:.8rem}.card:nth-child(2n) .cover{background:linear-gradient(125deg,#522724,#41476a)}.cover img{width:100%;height:100%;object-fit:cover;display:block}.cover:has(img){display:block}
+a.action,button{background:#b7193b;color:white;border:0;border-radius:.6rem;padding:.68rem 1.05rem;min-height:44px;display:inline-flex;align-items:center;text-decoration:none;font:inherit;font-weight:700;cursor:pointer}
+a.secondary,button.secondary{background:#303035}a{color:#efedf7}.actions{display:flex;align-items:center;flex-wrap:wrap;gap:.65rem}input{width:100%;font:inherit;margin:.6rem 0 1rem;padding:.7rem;color:#fff;background:#18181b;border:1px solid #65656b;border-radius:.5rem}
+video{display:block;width:100%;aspect-ratio:16/9;background:#000;border-radius:.8rem;margin:1rem 0}a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #cdd5ff;outline-offset:3px}form{margin:0}[role=alert]{color:#ffb4bd}
+</style><main><header><a href="/" aria-label="KobeWiFi Cinema home"><b>KOBE<span style="color:#fb5574">WIFI</span> CINEMA</b></a><small>LOCAL LIBRARY</small></header>${inner}</main></html>`;
+const login=(switching=false)=>`<section class="sign-in"><h1>Watch on KobeWiFi</h1><p>Included with an active WiFi pass. No separate streaming charge.</p>
+<form method="post" action="/claim"><label>Library code<input name="code" required maxlength="48" autocomplete="off" spellcheck="false"></label><button>Open library</button>${switching?'<button class="secondary" name="transfer" value="yes">Switch to this device</button>':''}</form></section>`;
+const posterType=file=>/\.webp$/i.test(file)?'image/webp':/\.png$/i.test(file)?'image/png':'image/jpeg';
+const safePoster=/^[a-zA-Z0-9][a-zA-Z0-9 _.-]{0,175}\.(?:jpe?g|webp|png)$/i;
+const category=item=>typeof item.genre==='string'&&item.genre.trim()?item.genre.trim().slice(0,50):'Local films';
+const blurb=item=>typeof item.description==='string'?escape(item.description.slice(0,400)):'';
+const playerCheck=`const player=document.querySelector('video'),warning=document.querySelector('#notice');
+let ticker=setInterval(async()=>{try{const r=await fetch('/session',{cache:'no-store'});if(r.status!==403)return;clearInterval(ticker);player.pause();player.removeAttribute('src');player.load();warning.textContent='This pass moved to another device or expired. Return to the library to sign in.';}catch{}},4000);`;
+
+function catalogue(entries){
+  if(!entries.length)return '<h1>Local library</h1><section class="sign-in"><p>No titles available.</p></section>';
+  const first=entries[0],groups=Map.groupBy(entries,category);
+  return `<section class="hero"><small>FEATURED · INCLUDED WITH YOUR WIFI PASS</small><h1>${escape(first.title)}</h1><p>${blurb(first)||'Watch locally without using internet data.'}</p><a class="action" href="/watch/${first.id}">▶ Play featured title</a></section>`+
+    [...groups].map(([name,items])=>`<section><h2>${escape(name)}</h2><div class="cards">${items.map(m=>`<article class="card"><a class="cover" href="/watch/${m.id}" aria-label="Watch ${escape(m.title)}">${safePoster.test(m.poster)?`<img src="/poster/${m.id}" alt="" loading="lazy">`:'<span aria-hidden="true">▶</span>'}</a><a class="title" href="/watch/${m.id}">${escape(m.title)}</a></article>`).join('')}</div></section>`).join('');
+}
 
 function selectRange(value,size){
   if(!value)return null;
@@ -28,58 +51,88 @@ function selectRange(value,size){
   return [start,stop];
 }
 
-export async function createLibrary({mediaDir,configPath,secureCookie=true,now=Date.now,maxTransfers=4}){
+export async function createLibrary({mediaDir,configPath,secureCookie=true,now=Date.now,maxTransfers=16}){
   const root=await realpath(mediaDir);
   const config=resolve(configPath);
   // This file contains authorization records and must not be inside the media directory.
   if(config===root||dirname(config)===root||config.startsWith(root+'/')||config.startsWith(root+'\\'))throw Error('Keep the private config outside the media directory.');
-  const active=new Set();
+  const active=new Map(); // Account identifier -> one active browser session.
+  const sessions=new Map(); // Random session hash -> browser session state.
+  let openTransfers=0;
+  const invalidate=(session)=>{
+    if(!session)return;
+    sessions.delete(session.tokenHash);
+    if(active.get(session.account)===session)active.delete(session.account);
+    for(const stream of session.streams)stream.destroy(Error('Device session ended'));
+  };
   const render=(res,inner,status=200)=>send(res,status,page(inner),{'Content-Type':'text/html; charset=utf-8'});
   const server=http.createServer(async(req,res)=>{
     try{
       const url=new URL(req.url,'http://local.invalid');
       const cfg=JSON.parse(await readFile(config,'utf8'));
       const entries=Array.isArray(cfg.media)?cfg.media.filter(m=>m&&idPattern.test(m.id)&&typeof m.title==='string'&&m.title.length>0&&m.title.length<=120&&safeFile.test(m.file)):[];
-      const matching=(candidate)=> typeof candidate==='string'&&passPattern.test(candidate)&&Array.isArray(cfg.passes)
-        ?cfg.passes.find(p=>p?.hash===digest(candidate)&&Number.isSafeInteger(p.expiresAt)&&p.expiresAt>now()):null;
+      const passes=new Map((Array.isArray(cfg.passes)?cfg.passes:[]).filter(p=>p&&
+        /^[a-f0-9]{64}$/.test(p.hash)&&Number.isSafeInteger(p.expiresAt)&&p.expiresAt>now()).map(p=>[p.hash,p]));
+      for(const session of sessions.values())if(!passes.has(session.passHash))invalidate(session);
       const code=req.headers.cookie?.match(/(?:^|;\s*)kw_library=([a-f0-9]{48})(?:;|$)/)?.[1];
-      const pass=matching(code);
+      const session=code?sessions.get(digest(code)):null;
+      const pass=session&&passes.get(session.passHash);
+      if(url.pathname==='/player.js'&&req.method==='GET')return send(res,200,playerCheck,{'Content-Type':'application/javascript; charset=utf-8'});
+      if(url.pathname==='/session'&&req.method==='GET')return send(res,pass?204:403);
       if(url.pathname==='/claim'&&req.method==='POST'){
         if(req.headers['sec-fetch-site']==='cross-site'||!(req.headers['content-type']||'').startsWith('application/x-www-form-urlencoded'))return send(res,403,'Invalid request');
         let raw='';
         for await(const chunk of req){raw+=chunk;if(raw.length>256)return send(res,413,'Request too large');}
-        const entered=new URLSearchParams(raw).get('code');
-        const claim=matching(entered);
-        if(!claim)return render(res,'<p role="alert">Code is invalid or expired.</p>'+login,403);
-        const seconds=Math.min(24*60*60,Math.ceil((claim.expiresAt-now())/1000));
-        return send(res,303,'',{'Location':'/','Set-Cookie':`${cookie}=${entered}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${seconds}${secureCookie?'; Secure':''}`});
+        const form=new URLSearchParams(raw), entered=form.get('code');
+        const claim=entered&&passPattern.test(entered)?passes.get(digest(entered)):null;
+        if(!claim||claim.expiresAt<=now())return render(res,'<p role="alert">Code is invalid or expired.</p>'+login(),403);
+        const account=typeof claim.accountId==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(claim.accountId)?'account:'+claim.accountId:'pass:'+claim.hash;
+        const previous=active.get(account);
+        if(previous&&previous===session&&session.passHash===claim.hash)return send(res,303,'',{'Location':'/'});
+        if(previous&&previous!==session&&form.get('transfer')!=='yes')return render(res,'<p role="alert">This pass is already open on another device. Re-enter the code and choose “Switch to this device” to sign that device out.</p>'+login(true),409);
+        if(session)invalidate(session);
+        invalidate(previous);
+        const token=randomBytes(24).toString('hex'), tokenHash=digest(token);
+        const current={account,passHash:claim.hash,tokenHash,streams:new Set()};
+        sessions.set(tokenHash,current);
+        active.set(account,current);
+        const seconds=Math.ceil((claim.expiresAt-now())/1000);
+        return send(res,303,'',{'Location':'/','Set-Cookie':`${cookie}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${seconds}${secureCookie?'; Secure':''}`});
       }
       if(url.pathname==='/'&&req.method==='GET'){
-        if(!pass)return render(res,login);
-        return render(res,`<h1>Local downloads</h1><p>Included with your WiFi pass. Does not use internet data.</p>${entries.map(m=>`<article><h2>${escape(m.title)}</h2><a href="/files/${m.id}">Download</a></article>`).join('')||'<article>No downloads available.</article>'}`);
+        return render(res,pass?catalogue(entries):login());
       }
-      const match=/^\/files\/([a-z0-9-]+)$/.exec(url.pathname);
+      const match=/^\/(files|stream|watch|poster)\/([a-z0-9-]+)$/.exec(url.pathname);
       if(!match||!['GET','HEAD'].includes(req.method))return send(res,404,'Not found');
-      if(!pass)return send(res,403,'An active KobeWiFi pass is required.');
-      const item=entries.find(m=>m.id===match[1]);
+      const [,mode,id]=match;
+      if(!pass)return mode==='watch'?render(res,login(),403):send(res,403,'An active KobeWiFi pass is required.');
+      const item=entries.find(m=>m.id===id);
       if(!item)return send(res,404,'Not found');
-      const candidate=join(root,item.file), file=await realpath(candidate).catch(()=>null);
+      if(mode==='watch'){
+        if(req.method!=='GET')return send(res,405,'Use GET');
+        return render(res,`<p><a href="/">← Browse library</a></p><h1>${escape(item.title)}</h1><p>${blurb(item)}</p><p id="notice" role="alert"></p><video controls playsinline preload="metadata" src="/stream/${id}"${safePoster.test(item.poster)?` poster="/poster/${id}"`:''}></video><a class="action secondary" href="/files/${id}">Download MP4</a><script src="/player.js" defer></script>`);
+      }
+      const filename=mode==='poster'?item.poster:item.file;
+      if(mode==='poster'&&!safePoster.test(filename))return send(res,404,'Not found');
+      const candidate=join(root,filename), file=await realpath(candidate).catch(()=>null);
       if(!file||file!==candidate)return send(res,404,'Not found');
       const meta=await stat(file);
       if(!meta.isFile()||meta.size===0)return send(res,404,'Not found');
-      if(pass.expiresAt<=now())return send(res,403,'Pass expired.');
+      if(pass.expiresAt<=now()||active.get(session.account)!==session)return send(res,403,'Pass expired or moved.');
       const range=selectRange(req.headers.range,meta.size);
       if(range===false)return send(res,416,'Invalid range',{'Content-Range':'bytes */'+meta.size});
       const [start,end]=range||[0,meta.size-1];
-      if(req.method==='GET'&&(active.size>=maxTransfers||active.has(pass.hash)))return send(res,429,'Downloads are busy. Try again shortly.',{'Retry-After':'10'});
-      res.writeHead(range?206:200,{...headers,'Content-Type':'video/mp4','Content-Length':end-start+1,
-        'Accept-Ranges':'bytes','Content-Disposition':`attachment; filename="${item.id}.mp4"`,
+      if(req.method==='GET'&&(openTransfers>=maxTransfers||session.streams.size>=2))return send(res,429,'The library is busy. Try again shortly.',{'Retry-After':'5'});
+      res.writeHead(range?206:200,{...headers,'Content-Type':mode==='poster'?posterType(filename):'video/mp4','Content-Length':end-start+1,
+        'Accept-Ranges':'bytes',...(mode==='files'?{'Content-Disposition':`attachment; filename="${item.id}.mp4"`}:{}),
         ...(range?{'Content-Range':`bytes ${start}-${end}/${meta.size}`}:{})});
       if(req.method==='HEAD')return res.end();
-      active.add(pass.hash);
       const stream=createReadStream(file,{start,end});
+      openTransfers++;
+      session.streams.add(stream);
       const timer=setTimeout(()=>stream.destroy(Error('WiFi pass expired')),Math.min(2**31-1,Math.max(1,pass.expiresAt-now())));
-      try{await pipeline(stream,res);}catch{if(!res.destroyed)res.destroy();}finally{clearTimeout(timer);active.delete(pass.hash);}
+      try{await pipeline(stream,res);}catch{if(!res.destroyed)res.destroy();}finally{clearTimeout(timer);openTransfers--;session.streams.delete(stream);}
+
     }catch{if(!res.headersSent)send(res,503,'Local library unavailable.');else res.destroy();}
   });
   return server;
