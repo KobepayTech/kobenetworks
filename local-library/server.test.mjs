@@ -16,19 +16,20 @@ test('local pass, private catalogue, full download, resume, and expiry',async t=
  await writeFile(join(dir,'private.mp4'),'not for visitors');
  await symlink(join(dir,'private.mp4'),join(media,'alias.mp4'));
  const code=randomBytes(24).toString('hex');
+ const secondCode=randomBytes(24).toString('hex');
  let time=Date.now();
  const expiresAt=time+3600000;
  await writeFile(config,JSON.stringify({media:[
   {id:'fixture',title:'One < test',file:'fixture.mp4'},
   {id:'alias',title:'Must not follow symlinks',file:'alias.mp4'},
   {id:'traverse',title:'Must not escape',file:'../private.mp4'}
- ],passes:[{hash:digest(code),expiresAt}]}));
+ ],passes:[{hash:digest(code),expiresAt,accountId:'sample'},{hash:digest(secondCode),expiresAt,accountId:'sample'}]}));
  const server=await createLibrary({mediaDir:media,configPath:config,now:()=>time});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  t.after(()=>new Promise(resolve=>server.close(resolve)));
  const base='http://127.0.0.1:'+server.address().port;
  const get=(p,options={})=>fetch(base+p,options);
- const claim=(body,headers={})=>get('/claim',{method:'POST',body:new URLSearchParams({code:body}),redirect:'manual',headers});
+ const claim=(body,headers={},transfer)=>get('/claim',{method:'POST',body:new URLSearchParams({code:body,...(transfer?{transfer:'yes'}:{})}),redirect:'manual',headers});
  assert.doesNotMatch(await (await get('/')).text(),/fixture|private\.mp4/);
  assert.equal((await get('/files/fixture',{headers:{Range:'bytes=0-3'}})).status,403);
  assert.equal((await claim('wrong')).status,403);
@@ -39,7 +40,7 @@ test('local pass, private catalogue, full download, resume, and expiry',async t=
  const Cookie=ok.headers.get('set-cookie').split(';')[0];
  const auth={headers:{Cookie}};
  const html=await (await get('/',auth)).text();
- assert.match(html,/Included with your WiFi pass/);
+ assert.match(html,/INCLUDED WITH YOUR WIFI PASS/);
  assert.match(html,/One &lt; test/);
  assert.doesNotMatch(html,/Must not escape|private\.mp4/);
  const full=await get('/files/fixture',auth);
@@ -53,7 +54,29 @@ test('local pass, private catalogue, full download, resume, and expiry',async t=
  assert.equal((await get('/files/fixture',{headers:{Cookie,Range:'bytes=100-200'}})).status,416);
  assert.equal((await get('/files/traverse',auth)).status,404);
  assert.equal((await get('/files/alias',auth)).status,404);
+ const watch=await get('/watch/fixture',auth);
+ assert.match(await watch.text(),/<video controls playsinline preload="metadata" src="\/stream\/fixture"/);
+ const stream=await get('/stream/fixture',{headers:{Cookie,Range:'bytes=0-4'}});
+ assert.equal(stream.status,206);
+ assert.equal(stream.headers.get('content-disposition'),null);
+ assert.deepEqual(Buffer.from(await stream.arrayBuffer()),file.subarray(0,5));
+ assert.equal((await get('/session',auth)).status,204);
+ assert.equal((await claim(secondCode)).status,409);
+ const switched=await claim(secondCode,{},true);
+ assert.equal(switched.status,303);
+ const switchedCookie=switched.headers.get('set-cookie').split(';')[0];
+ assert.notEqual(Cookie,switchedCookie);
+ assert.equal((await get('/session',auth)).status,403);
+ assert.equal((await get('/stream/fixture',{headers:{Cookie,Range:'bytes=0-4'}})).status,403);
+ assert.equal((await get('/files/fixture',auth)).status,403);
+ assert.equal((await get('/session',{headers:{Cookie:switchedCookie}})).status,204);
+ const switchBack=await claim(code,{},true);
+ const backCookie=switchBack.headers.get('set-cookie').split(';')[0];
+ assert.notEqual(Cookie,backCookie);
+ assert.equal((await get('/session',{headers:{Cookie:switchedCookie}})).status,403);
+ assert.equal((await get('/session',{headers:{Cookie:backCookie}})).status,204);
  time=expiresAt;
+ assert.equal((await get('/stream/fixture',{headers:{Cookie:backCookie}})).status,403);
  assert.equal((await get('/files/fixture',auth)).status,403);
  assert.equal((await claim(code)).status,403);
 });
