@@ -1,0 +1,53 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,mkdir,writeFile,rename,rm,realpath} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {discoverApproved,stampName,getStamp} from './approved-drives.mjs';
+import {createDriveCatalog} from './drive-catalog.mjs';
+import {createLibrary,digest} from './server.mjs';
+
+test('a registered disk reconnects under a different letter, without exposing unapproved disks',async t=>{
+ const sandbox=await realpath(await mkdtemp(join(tmpdir(),'kobe-approved-')));
+ t.after(()=>rm(sandbox,{recursive:true,force:true}));
+ const make=async(letter,id,movie)=>{
+   const volume=join(sandbox,letter), base=join(volume,'KobeMedia');
+   await mkdir(join(base,'Movies'),{recursive:true});
+   await writeFile(join(base,stampName),id);
+   await writeFile(join(base,'Movies',movie+'.mp4'),'fixture-'+movie);
+   return volume;
+ };
+ const id='a'.repeat(32);
+ const old=await make('E',id,'Allowed'), other=await make('F','b'.repeat(32),'Not shared');
+ const newVolume=join(sandbox,'G'), registry=join(sandbox,'approved.json');
+ const volumes=()=>[old,other,newVolume];
+ await writeFile(registry,JSON.stringify([id]));
+ const auto=createDriveCatalog(()=>discoverApproved(registry,volumes),{ttl:0});
+ const [first]=await auto();
+ assert.equal((await auto()).length,1);
+ assert.equal(first.title,'Allowed');
+ const configPath=join(sandbox,'private.json'), code='d'.repeat(48);
+ await writeFile(configPath,JSON.stringify({passes:[{hash:digest(code),expiresAt:Date.now()+60000}]}));
+ const app=await createLibrary({configPath,approvedRegistry:registry,volumes});
+ await new Promise(ok=>app.listen(0,'127.0.0.1',ok));
+ t.after(()=>new Promise(ok=>app.close(ok)));
+ const base='http://127.0.0.1:'+app.address().port;
+ assert.equal((await fetch(base+'/stream/'+first.id)).status,403);
+ const auth=await fetch(base+'/claim',{method:'POST',body:new URLSearchParams({code}),redirect:'manual'});
+ const headers={Cookie:auth.headers.get('set-cookie').split(';')[0]};
+ assert.match(await (await fetch(base+'/',{headers})).text(),/Allowed/);
+ assert.equal(await (await fetch(base+'/stream/'+first.id,{headers})).text(),'fixture-Allowed');
+ await rename(old,newVolume);
+ assert.equal(await getStamp(old),null);
+ assert.equal((await auto())[0].id,first.id);
+ // An unapproved replacement on the previously cached drive letter never streams its bytes.
+ await make('E','c'.repeat(32),'Allowed');
+ assert.equal((await fetch(base+'/stream/'+first.id,{headers})).status,404);
+ const moved=(await auto())[0];
+ assert.equal(moved.volume,newVolume);
+ assert.equal(moved.id,first.id);
+ await make('E',id,'Cloned approval');
+ assert.deepEqual(await auto(),[]);
+ await writeFile(registry,'[]');
+ assert.deepEqual(await auto(),[]);
+});
