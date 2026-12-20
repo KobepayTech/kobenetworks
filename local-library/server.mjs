@@ -26,8 +26,9 @@ a.action,button{background:#b7193b;color:white;border:0;border-radius:.6rem;padd
 a.secondary,button.secondary{background:#303035}a{color:#efedf7}.actions{display:flex;align-items:center;flex-wrap:wrap;gap:.65rem}input{width:100%;font:inherit;margin:.6rem 0 1rem;padding:.7rem;color:#fff;background:#18181b;border:1px solid #65656b;border-radius:.5rem}
 video{display:block;width:100%;aspect-ratio:16/9;background:#000;border-radius:.8rem;margin:1rem 0}a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #cdd5ff;outline-offset:3px}form{margin:0}[role=alert]{color:#ffb4bd}
 </style><main><header><a href="/" aria-label="KTV and KobeMusic home"><b>KTV <span style="color:#d8d4d7">/</span> KobeMusic</b></a><small>LOCAL LIBRARY</small></header>${inner}</main></html>`;
-const login=(switching=false)=>`<section class="sign-in"><h1>Watch and listen on KobeWiFi</h1><p>Included with an active WiFi pass. No separate streaming charge.</p>
-<form method="post" action="/claim"><label>Library code<input name="code" required maxlength="48" autocomplete="off" spellcheck="false"></label><button>Open library</button>${switching?'<button class="secondary" name="transfer" value="yes">Switch to this device</button>':''}</form></section>`;
+const mediaIntent=value=>typeof value==='string'&&idPattern.test(value)?value:'';
+const login=(switching=false,titleId='')=>`<section class="sign-in"><h1>Watch and listen on KobeWiFi</h1><p>Included with an active WiFi pass. No separate streaming charge.</p>
+<form method="post" action="/claim">${titleId?`<input type="hidden" name="title" value="${titleId}">`:''}<label>Library code<input name="code" required maxlength="48" autocomplete="off" spellcheck="false"></label><button>${titleId?'Open selected title':'Open library'}</button>${switching?'<button class="secondary" name="transfer" value="yes">Switch to this device</button>':''}</form></section>`;
 const posterType=file=>/\.webp$/i.test(file)?'image/webp':/\.png$/i.test(file)?'image/png':'image/jpeg';
 const safePoster=/^[a-zA-Z0-9][a-zA-Z0-9 _.-]{0,175}\.(?:jpe?g|webp|png)$/i;
 const category=item=>typeof item.genre==='string'&&item.genre.trim()?item.genre.trim().slice(0,50):'Local films';
@@ -93,13 +94,14 @@ export async function createLibrary({mediaDir,configPath,secureCookie=true,now=D
         if(req.headers['sec-fetch-site']==='cross-site'||!(req.headers['content-type']||'').startsWith('application/x-www-form-urlencoded'))return send(res,403,'Invalid request');
         let raw='';
         for await(const chunk of req){raw+=chunk;if(raw.length>256)return send(res,413,'Request too large');}
-        const form=new URLSearchParams(raw), entered=form.get('code');
+        const form=new URLSearchParams(raw), entered=form.get('code'), titleId=mediaIntent(form.get('title'));
+        const returnPath=titleId?'/watch/'+titleId+'?resume=1':'/';
         const claim=entered&&passPattern.test(entered)?passes.get(digest(entered)):null;
-        if(!claim||claim.expiresAt<=now())return render(res,'<p role="alert">Code is invalid or expired.</p>'+login(),403);
+        if(!claim||claim.expiresAt<=now())return render(res,'<p role="alert">Code is invalid or expired.</p>'+login(false,titleId),403);
         const account=typeof claim.accountId==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(claim.accountId)?'account:'+claim.accountId:'pass:'+claim.hash;
         const previous=active.get(account);
-        if(previous&&previous===session&&session.passHash===claim.hash)return send(res,303,'',{'Location':'/'});
-        if(previous&&previous!==session&&form.get('transfer')!=='yes')return render(res,'<p role="alert">This pass is already open on another device. Re-enter the code and choose “Switch to this device” to sign that device out.</p>'+login(true),409);
+        if(previous&&previous===session&&session.passHash===claim.hash)return send(res,303,'',{'Location':returnPath});
+        if(previous&&previous!==session&&form.get('transfer')!=='yes')return render(res,'<p role="alert">This pass is already open on another device. Re-enter the code and choose “Switch to this device” to sign that device out.</p>'+login(true,titleId),409);
         if(session)invalidate(session);
         invalidate(previous);
         const token=randomBytes(24).toString('hex'), tokenHash=digest(token);
@@ -107,7 +109,7 @@ export async function createLibrary({mediaDir,configPath,secureCookie=true,now=D
         sessions.set(tokenHash,current);
         active.set(account,current);
         const seconds=Math.ceil((claim.expiresAt-now())/1000);
-        return send(res,303,'',{'Location':'/','Set-Cookie':`${cookie}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${seconds}${secureCookie?'; Secure':''}`});
+        return send(res,303,'',{'Location':returnPath,'Set-Cookie':`${cookie}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${seconds}${secureCookie?'; Secure':''}`});
       }
       if(url.pathname==='/'&&req.method==='GET'){
         if(!pass)return render(res,login());
@@ -120,14 +122,16 @@ export async function createLibrary({mediaDir,configPath,secureCookie=true,now=D
       const match=/^\/(files|stream|watch|poster)\/([a-z0-9-]+)$/.exec(url.pathname);
       if(!match||!['GET','HEAD'].includes(req.method))return send(res,404,'Not found');
       const [,mode,id]=match;
-      if(!pass)return mode==='watch'?render(res,login(),403):send(res,403,'An active KobeWiFi pass is required.');
+      if(!pass)return mode==='watch'?render(res,login(false,mediaIntent(id)),403):send(res,403,'An active KobeWiFi pass is required.');
       const item=manual.find(m=>m.id===id)??(await drives()).find(m=>m.id===id);
       if(!item||(item.driveId&&await getStamp(item.volume)!==item.driveId))return send(res,404,'Not found');
       if(mode==='watch'){
         if(req.method!=='GET')return send(res,405,'Use GET');
-        const player=item.kind==='music'?'<audio controls preload="metadata" src="/stream/'+id+'"></audio>':
-          `<video controls playsinline preload="metadata" src="/stream/${id}"${item.poster?` poster="/poster/${id}"`:''}></video>`;
-        return render(res,`<p><a href="/?view=${item.kind}">← Browse library</a></p><h1>${escape(item.title)}</h1><p>${blurb(item)||escape(item.group||'')}</p><p id="notice" role="alert"></p>${player}${item.root?'':`<a class="action secondary" href="/files/${id}">Download MP4</a>`}<script src="/player.js" defer></script>`);
+        const resume=url.searchParams.get('resume')==='1';
+        const auto=resume?' autoplay':'';
+        const player=item.kind==='music'?`<audio controls preload="metadata" src="/stream/${id}"${auto}></audio>`:
+          `<video controls playsinline preload="metadata" src="/stream/${id}"${auto}${item.poster?` poster="/poster/${id}"`:''}></video>`;
+        return render(res,`<p><a href="/?view=${item.kind}">← Browse library</a></p><h1>${escape(item.title)}</h1><p>${blurb(item)||escape(item.group||'')}</p><p id="notice" role="alert"></p>${resume?'<p class="muted">If playback doesn’t start, tap Play below.</p>':''}${player}${item.root?'':`<a class="action secondary" href="/files/${id}">Download MP4</a>`}<script src="/player.js" defer></script>`);
       }
       // Scanned folders are streaming-only. Manual legacy downloads retain their existing behavior.
       if(mode==='files'&&item.root)return send(res,404,'Not found');
