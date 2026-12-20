@@ -8,4 +8,49 @@ This optional service runs on the PC connected by Ethernet to the guest router. 
 4. Run `node local-library/server.mjs` with `KOBE_MEDIA_ROOT` and `KOBE_LIBRARY_CONFIG` set to absolute paths. The default bind is loopback port 8789; set `KOBE_LIBRARY_TEST_HTTP=1` only for a local browser test. For guest use, leave test mode off and put a trusted HTTPS reverse proxy in front of loopback, with firewall rules restricting it to the guest network. Do not port-forward or publicly proxy this service.
 5. Point the MikroTik post-login page at that private HTTPS address and limit local video throughput so internet browsing stays responsive. Check WAN usage at the router separately from local traffic. Disconnect WAN for the final physical acceptance test.
  
-Valid passes can download and resume via HTTP ranges until expiry. An expired code cannot start another download. Actual files are explicitly listed, not discovered or automatically published. No PalmPesa, live pricing, or guest firewall settings are changed by this service. Automatic activation and one-device enforcement for internet access at MikroTik are not connected. Validate with two physical devices, mobile data off, WAN unplugged, and capacity measured before offering this to paying customers.
+Valid passes can download and resume via HTTP ranges until expiry. An expired code cannot start another download. The manual pilot uses explicitly listed files; automatic folder indexing is described below. No PalmPesa, live pricing, or guest firewall settings are changed by this service. Automatic activation and one-device enforcement for internet access at MikroTik are not connected. Validate with two physical devices, mobile data off, WAN unplugged, and capacity measured before offering this to paying customers.
+
+
+## Automatically read your drives: Movies, Series and KobeMusic
+
+On the server, assign dedicated, read-only folders containing **only** content
+approved for your guest library. Don't select the whole drive or a personal
+folder. Store the private configuration on the server outside the media folders.
+For example, add the following property to the existing pass configuration:
+
+```json
+{
+  "mediaFolders": [
+    { "kind": "movies", "path": "E:/KobeMedia/Movies" },
+    { "kind": "series", "path": "E:/KobeMedia/Series" },
+    { "kind": "music", "path": "F:/KobeMedia/Music" }
+  ],
+  "passes": []
+}
+```
+
+Preserve your existing authorized `passes`; an empty list grants no access.
+Use a stable drive letter on Windows or a stable mount point on Linux.
+You can omit `KOBE_MEDIA_ROOT` if you only use these folders. Restart after
+changing folder locations; adding or removing files is picked up on the next
+catalogue refresh after a short cache (about 20 seconds). There is no upload,
+copy, reformat, or internet lookup. Missing drives don't stop other sections.
+
+- **Movies**: MP4, e.g. `Movies/Documentary/Sea Story.mp4`. The first folder
+  becomes the category.
+- **Series**: MP4, e.g. `Series/Show Name/Season 1/S01E01.mp4`.
+- **Music**: MP3 or M4A, e.g. `Music/Artist/Album/01 Track.mp3`.
+- Titles use filenames. Optional same-name JPG, PNG or WebP works for a title;
+  use `poster.jpg` in a film/series folder or `cover.jpg` in an album folder
+  for shared art. Keep each picture under 5 MB. Only non-hidden media inside
+  approved folders is indexed; symlinks/junctions are not followed.
+- The local page has one sign-in with Movies, Series and KobeMusic sections.
+  Scanned files are streaming-only in the interface; legacy manually listed
+  downloadable files retain their settings. No DRM is added. This pilot limits
+  scans to 5,000 titles and 40,000 visited directory entries, with 48 titles
+  per page. No pass or media bytes are sent to the hosted previews.
+
+For LAN testing follow the HTTPS instructions above. On a phone, turn off
+mobile data, open the hotspot's private media address, then disconnect WAN
+while the router and server stay on. Play one movie and one song, seek, and
+verify a second device cannot play without transferring the pass.
