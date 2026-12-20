@@ -61,7 +61,7 @@ export function createDriveCatalog(roots,{ttl=20_000,maxEntries=5000,maxVisited=
         const group=root.kind==='movies'?(segments[0]?display(segments[0]):'Movies'):
           root.kind==='music'?(segments.length?segments.map(display).join(' / '):'Music'):
           (segments.length?segments.map(display).join(' / '):'Series');
-        const id='drive-'+createHash('sha256').update(root.kind+'\0'+root.root+'\0'+relative(root.root,file)).digest('hex').slice(0,32);
+        const id='drive-'+createHash('sha256').update(root.kind+'\0'+(root.driveId||root.root)+'\0'+relative(root.root,file)).digest('hex').slice(0,32);
         let poster=null;
         for(const stem of [basename(file,extname(file)),root.kind==='music'?'cover':'poster']){
           for(const extension of coverExts){
@@ -70,10 +70,10 @@ export function createDriveCatalog(roots,{ttl=20_000,maxEntries=5000,maxVisited=
           }
           if(poster)break;
         }
-        media.push({id,title,group,kind:root.kind,file,root:root.root,poster,mime,ext});
+        media.push({id,title,group,kind:root.kind,file,root:root.root,volume:root.volume,driveId:root.driveId,poster,mime,ext});
       }
     }
-    for(const root of roots){
+    for(const root of typeof roots==='function'?await roots():roots){
       const actual=await realpath(root.root).catch(e=>{if(expectedMissing(e)||e.code==='ELOOP')return null;throw e;});
       if(actual&&partsEq(actual,root.root))await walk(root,root.root,[]);
     }

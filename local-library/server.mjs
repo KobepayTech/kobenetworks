@@ -5,6 +5,7 @@ import {resolve,dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {pipeline} from 'node:stream/promises';
 import {createDriveCatalog,listRoots,safeMediaPath} from './drive-catalog.mjs';
+import {discoverApproved,getStamp} from './approved-drives.mjs';
 
 const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff',
   'Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; media-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'"};
@@ -56,12 +57,12 @@ function selectRange(value,size){
   return [start,stop];
 }
 
-export async function createLibrary({mediaDir,configPath,secureCookie=true,now=Date.now,maxTransfers=16}){
+export async function createLibrary({mediaDir,configPath,secureCookie=true,now=Date.now,maxTransfers=16,approvedRegistry,volumes}){
   const config=await realpath(resolve(configPath));
   const initial=JSON.parse(await readFile(config,'utf8'));
   const sections=listRoots(initial.mediaFolders??[],config);
-  const drives=createDriveCatalog(sections);
-  if(!mediaDir&&!sections.length)throw Error('Set mediaFolders in the config or set KOBE_MEDIA_ROOT.');
+  const drives=createDriveCatalog(async()=>[...sections,...await discoverApproved(approvedRegistry,volumes)]);
+  if(!mediaDir&&!sections.length&&!approvedRegistry)throw Error('Set mediaFolders in the config or set KOBE_MEDIA_ROOT.');
   const root=mediaDir?await realpath(mediaDir):null;
   // This file contains authorization records and must not be inside the media directory.
   if(root&&(config===root||dirname(config)===root||config.startsWith(root+'/')||config.startsWith(root+'\\')))throw Error('Keep the private config outside the media directory.');
@@ -121,7 +122,7 @@ export async function createLibrary({mediaDir,configPath,secureCookie=true,now=D
       const [,mode,id]=match;
       if(!pass)return mode==='watch'?render(res,login(),403):send(res,403,'An active KobeWiFi pass is required.');
       const item=manual.find(m=>m.id===id)??(await drives()).find(m=>m.id===id);
-      if(!item)return send(res,404,'Not found');
+      if(!item||(item.driveId&&await getStamp(item.volume)!==item.driveId))return send(res,404,'Not found');
       if(mode==='watch'){
         if(req.method!=='GET')return send(res,405,'Use GET');
         const player=item.kind==='music'?'<audio controls preload="metadata" src="/stream/'+id+'"></audio>':
@@ -168,10 +169,10 @@ export async function createLibrary({mediaDir,configPath,secureCookie=true,now=D
 }
 
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
-  const {KOBE_MEDIA_ROOT,KOBE_LIBRARY_CONFIG,KOBE_LIBRARY_HOST='127.0.0.1',KOBE_LIBRARY_PORT='8789',KOBE_LIBRARY_TEST_HTTP}=process.env;
+  const {KOBE_MEDIA_ROOT,KOBE_LIBRARY_CONFIG,KOBE_LIBRARY_HOST='127.0.0.1',KOBE_LIBRARY_PORT='8789',KOBE_LIBRARY_TEST_HTTP,KOBE_APPROVED_DRIVES}=process.env;
   if(!KOBE_LIBRARY_CONFIG)throw Error('Set KOBE_LIBRARY_CONFIG.');
   if(KOBE_LIBRARY_TEST_HTTP==='1'&&KOBE_LIBRARY_HOST!=='127.0.0.1')throw Error('HTTP test mode is loopback only.');
-  const server=await createLibrary({mediaDir:KOBE_MEDIA_ROOT,configPath:KOBE_LIBRARY_CONFIG,secureCookie:KOBE_LIBRARY_TEST_HTTP!=='1'});
+  const server=await createLibrary({mediaDir:KOBE_MEDIA_ROOT,configPath:KOBE_LIBRARY_CONFIG,secureCookie:KOBE_LIBRARY_TEST_HTTP!=='1',approvedRegistry:KOBE_APPROVED_DRIVES});
   server.listen(Number(KOBE_LIBRARY_PORT),KOBE_LIBRARY_HOST,()=>console.log('KobeWiFi local library listening on '+KOBE_LIBRARY_HOST+':'+KOBE_LIBRARY_PORT));
 }
 
