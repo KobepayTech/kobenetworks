@@ -1,6 +1,6 @@
 // Private operator console. Do not expose this Worker without access control.
 const base='https://palmpesa.co.tz/api/v2/async/payments'
-const plans=[['Quick pass',200],['Day pass',1000],['Weekly',5000],['Monthly',15000]]
+const plans=[['12-hour pass',500],['Day pass',1000],['3-day pass',2500],['Weekly pass',5000],['Monthly pass',18000],['Semester pass (4 months)',60000]]
 const reply=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}})
 const error=(message,status=400)=>reply({error:message},status)
 const summary=({id,provider,plan,site,amount,state,created,verified})=>({id,provider,plan,site,amount,state,created,verified})
@@ -27,13 +27,16 @@ async function handle(req,e){
     typeof email!=='string'||email.length>254||!/^\S+@[^@\s]+\.\S+$/.test(email))return error('Check the customer details')
   const [label,amount]=plans[plan]
   const fingerprint=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([id,phone,email,name,site,plan,amount]))))).join('-')
+  let reserved=false
   if(!row){
-   await sql("INSERT OR IGNORE INTO payments(id,site,plan,amount,fingerprint,state,created) SELECT ?,?,?,?,?,'SUBMITTING',? WHERE (SELECT count(*) FROM payments WHERE created>?)<10",id,site,label,amount,fingerprint,Date.now(),Date.now()-60000).run()
+   const insert=await sql("INSERT OR IGNORE INTO payments(id,site,plan,amount,fingerprint,state,created) SELECT ?,?,?,?,?,'SUBMITTING',? WHERE (SELECT count(*) FROM payments WHERE created>?)<10",id,site,label,amount,fingerprint,Date.now(),Date.now()-60000).run()
+   reserved=Number(insert.meta?.changes??insert.changes)===1
    row=await lookup()
    if(!row)return error('Wait a minute before trying again',429)
   }
   if(row.fingerprint!==fingerprint)return error('Order details changed. Check the original order.',409)
   if(row.provider)return reply(summary(row))
+  if(!reserved)return error('Order pending or uncertain. Check the original transaction in PalmPesa before making another request.',409)
   body=JSON.stringify({transaction_id:id,phone:'255'+phone.slice(1),name,email,amount,currency:'TZS',callback_url:e.PALMPESA_CALLBACK_URL,buyer_remarks:'KobeWiFi '+label})
  }else{
   if(!row)return error('Order not found',404)

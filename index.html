@@ -97,7 +97,7 @@ async function palmForm(){
  try{let o=await palmAPI('/start',{id,site:locationIndex,plan:+plan,name,email,phone})
  if(form.isConnected)modal.close()
  await checkPalm(o.id)
- }catch(e){form.querySelector('p').textContent=e.message+' Retry here with the same order ID. Check your merchant account before starting a new order.';button.disabled=false}
+ }catch(e){form.querySelector('p').textContent=e.message+' Check this order in your PalmPesa merchant account before starting a new one.';button.disabled=false}
  }
  modal.showModal()
  }catch(e){alert(e.message)}
