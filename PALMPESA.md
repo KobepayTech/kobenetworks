@@ -6,7 +6,7 @@ Keep this deployment private. The operator can request real payments for manuall
 2. Set PALMPESA_CALLBACK_URL to the full receiver URL and PALMPESA_API_TOKEN as a server secret. Never put tokens in HTML, Git or browser storage. Redeploy after changing runtime settings if required.
 3. Open Payments. Configured means both settings are present, not that merchant approval has been verified. Obtain payer consent before submitting. The provider sends real money requests.
 4. The console polls recent pending orders while open. Check older orders manually using Check, including late completions after expiry. Only authenticated status responses matching order ID, transaction ID, amount and currency can mark a payment complete. Callback payloads never grant access. No automatic router provisioning is installed.
-5. For an uncertain request, retry from the same form with unchanged data. For a SUBMITTING order without a provider ID after leaving the form, reconcile by transaction ID on PalmPesa before making any new request. The console lists the latest 50 orders across branches.
+5. A SUBMITTING order without a provider ID is not automatically resubmitted. Reconcile by the original transaction ID in PalmPesa before making any new request. Verify the actual merchant beneficiary and settlement terms in its account before a real test. The console lists the latest 50 orders across branches.
 
 Run node test.mjs with Node 24. Tests use a mock provider and in-memory SQLite. Run node scripts/build.mjs with the private deployment manifest and DB binding. Apply drizzle/0000_payments.sql through the hosting migration process.
 
