@@ -1,0 +1,8 @@
+{
+  "wanPort": "ether1",
+  "guestPort": "ether2",
+  "adminPort": "ether5",
+  "webCert": "kobe-login-cert",
+  "loginHost": "login.example.net",
+  "guestPrefix": "10.73.0"
+}
