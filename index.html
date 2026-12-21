@@ -71,9 +71,9 @@ async function palmPanel(){
  try{
  let a=await palmAPI(),orders=a.records.filter(o=>o.site===site)
  box.innerHTML=row('<h2>PalmPesa · '+sites[site]+'</h2>',tag(a.ready?'Configured':'Setup required',a.ready))+
- '<p style="margin:12px 0">'+(a.ready?'These are real payment requests. WiFi activation is still manual.':'Live collection is off. '+(!a.token?'Add the PALMPESA_API_TOKEN secret. ':'')+(!a.callback?'Set PALMPESA_CALLBACK_URL to your public HTTPS receiver. ':'')+'No money will be requested.')+'</p>'+
+ '<p style="margin:12px 0">'+(a.ready?'These are real payment requests. '+(a.routerSite===site?'Verified payments are queued for this location’s router.':'This location has no automatic router connection.')+'':'Live collection is off. '+(!a.token?'Add the PALMPESA_API_TOKEN secret. ':'')+(!a.callback?'Set PALMPESA_CALLBACK_URL to your public HTTPS receiver. ':'')+'No money will be requested.')+'</p>'+
  (a.ready?btn('Request payment','palmForm()'):'')+btn('Refresh status','palmPanel()','link')+
- '<p>Recent merchant orders · Separate from demo sales</p>'+table(['Order','Package','TZS','Status',''],orders.map(o=>[esc(o.id),esc(o.plan),money(o.amount),tag(esc(o.state),!!o.verified),o.provider&&!o.verified?btn('Check','checkPalm('+JSON.stringify(o.id).replaceAll('"','&quot;')+')','link'):'']))+'<p id="palmNote"></p>'
+ '<p>Recent merchant orders · Separate from demo sales</p>'+table(['Order','Package','TZS','Status',''],orders.map(o=>[esc(o.id),esc(o.plan),money(o.amount),tag(esc(o.state),!!o.verified),o.provider&&!o.verified?btn('Check','checkPalm('+JSON.stringify(o.id).replaceAll('"','&quot;')+')','link'):o.verified&&a.routerSite===site?btn('View pass','viewPalmPass('+JSON.stringify(o.id).replaceAll('"','&quot;')+')','link'):'']))+'<p id="palmNote"></p>'
  if(a.ready){let next=orders.find(o=>o.provider&&['INITIATING','PENDING','AMBIGUOUS'].includes(o.state)&&Date.now()-o.created<180000)
  if(next)palmTimer=setTimeout(()=>checkPalm(next.id),8000)}
  }catch(e){box.textContent='PalmPesa unavailable. '+e.message}
@@ -81,13 +81,22 @@ async function palmPanel(){
 async function checkPalm(id){
  try{await palmAPI('/check',{id});await palmPanel()}catch(e){let el=document.getElementById('palmNote');if(el)el.textContent=e.message}
 }
+async function viewPalmPass(id){
+ try{
+  const pass=await palmAPI('/pass',{id})
+  modal.innerHTML=row('<h2>Active WiFi pass</h2>',btn('Close','modal.close()','link'))+
+   '<p>Use these only on the location’s trusted KobeWiFi login page.</p><p>Network user: <strong>'+esc(pass.username)+'</strong></p>'+
+   '<p>Pass code: <strong>'+esc(pass.password)+'</strong></p><p>Expires: '+esc(new Date(pass.expires).toLocaleString('en-TZ',{timeZone:'Africa/Dar_es_Salaam'}))+' EAT</p>'
+  modal.showModal()
+ }catch(e){const note=document.getElementById('palmNote');if(note)note.textContent=e.message}
+}
 async function palmForm(){
  const locationIndex=site
  try{
  let a=await palmAPI()
  if(!a.ready||locationIndex!==site)return
  let id='KW-'+crypto.randomUUID()
- modal.innerHTML=row('<h2>Collect with PalmPesa</h2>',btn('✕','modal.close()','link'))+'<form><p>'+sites[site]+' · Live rates are separate from demo packages.</p><label>WiFi pass'+select(a.plans.map(([n,p])=>n+' · TZS '+money(p)),0,'')+'</label>'+field('Customer name')+'<label>Email<input required type="email" maxlength="254"></label><label>Mobile number<input required type="tel" pattern="0[67][0-9]{8}"></label><p>A real mobile money prompt will be sent. Only request payment with customer consent. Internet access must be provided manually.</p><small>'+id+'</small><p id="palmError"></p><button class="blue">Send real payment request</button></form>'
+ modal.innerHTML=row('<h2>Collect with PalmPesa</h2>',btn('✕','modal.close()','link'))+'<form><p>'+sites[site]+' · Live rates are separate from demo packages.</p><label>WiFi pass'+select(a.plans.map(([n,p])=>n+' · TZS '+money(p)),0,'')+'</label>'+field('Customer name')+'<label>Email<input required type="email" maxlength="254"></label><label>Mobile number<input required type="tel" pattern="0[67][0-9]{8}"></label><p>A real mobile money prompt will be sent. Only request payment with customer consent. Automatic access requires a configured and connected router.</p><small>'+id+'</small><p id="palmError"></p><button class="blue">Send real payment request</button></form>'
  let form=modal.querySelector('form')
  form.onsubmit=async ev=>{
  ev.preventDefault()
