@@ -6,6 +6,8 @@ import {fileURLToPath} from 'node:url';
 import {pipeline} from 'node:stream/promises';
 import {createDriveCatalog,listRoots,safeMediaPath} from './drive-catalog.mjs';
 import {discoverApproved,getStamp} from './approved-drives.mjs';
+import {browseScript,positionScript} from './browse-client.mjs';
+import {dataBalanceView} from './pass-balance.mjs';
 
 const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff',
   'Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; media-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'"};
@@ -25,10 +27,34 @@ small,.muted{color:#bdbdc5}h1{font-size:clamp(2rem,5vw,4rem);margin:.4rem 0}p{li
 a.action,button{background:#b7193b;color:white;border:0;border-radius:.6rem;padding:.68rem 1.05rem;min-height:44px;display:inline-flex;align-items:center;text-decoration:none;font:inherit;font-weight:700;cursor:pointer}
 a.secondary,button.secondary{background:#303035}a{color:#efedf7}.actions{display:flex;align-items:center;flex-wrap:wrap;gap:.65rem}input{width:100%;font:inherit;margin:.6rem 0 1rem;padding:.7rem;color:#fff;background:#18181b;border:1px solid #65656b;border-radius:.5rem}
 video{display:block;width:100%;aspect-ratio:16/9;background:#000;border-radius:.8rem;margin:1rem 0}a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #cdd5ff;outline-offset:3px}form{margin:0}[role=alert]{color:#ffb4bd}
+
+dialog{margin:auto;background:#f5efe2;color:#202922;border:1px solid #d5cdbb;border-radius:1.1rem;width:min(calc(100% - 1.5rem),30rem);padding:1.4rem}
+dialog::backdrop{background:#121a16b5}dialog h2{margin:.1rem 0 .55rem;font-size:1.7rem}dialog p{margin:.45rem 0 .8rem}dialog input{background:#fff;color:#202922}
+dialog .actions{margin:.75rem 0}dialog a.action{background:#21563e}dialog .secondary{color:#fff}dialog .balance{margin:.3rem}
+.pass-balances{display:flex;flex-wrap:wrap;gap:.6rem;margin:.9rem 0}.pass-balances div{background:#292f2a;border-radius:.4rem;padding:.5rem .7rem}.pass-balances dt{font-size:.9rem}.pass-balances dd{margin:0;color:#f8e9bd;font-weight:700}
+@media(max-width:520px){dialog{margin:auto auto max(.6rem,env(safe-area-inset-bottom));width:calc(100% - 1rem)}}
 </style><main><header><a href="/" aria-label="KTV and KobeMusic home"><b>KTV <span style="color:#d8d4d7">/</span> KobeMusic</b></a><small>LOCAL LIBRARY</small></header>${inner}</main></html>`;
 const mediaIntent=value=>typeof value==='string'&&idPattern.test(value)?value:'';
-const login=(switching=false,titleId='')=>`<section class="sign-in"><h1>Watch and listen on KobeWiFi</h1><p>Included with an active WiFi pass. No separate streaming charge.</p>
-<form method="post" action="/claim">${titleId?`<input type="hidden" name="title" value="${titleId}">`:''}<label>Library code<input name="code" required maxlength="48" autocomplete="off" spellcheck="false"></label><button>${titleId?'Open selected title':'Open library'}</button>${switching?'<button class="secondary" name="transfer" value="yes">Switch to this device</button>':''}</form></section>`;
+const checkoutLink=(base,titleId)=>{
+ if(typeof base!=='string'||!base||base.length>1024)return '';
+ try{
+  const u=new URL(base);
+  if(u.protocol!=='https:'||u.username||u.password||u.hash)return '';
+  u.searchParams.delete('resume_title');
+  if(titleId)u.searchParams.set('resume_title',titleId);
+  return u.href;
+ }catch{return '';}
+};
+const claimForm=(switching=false,titleId='')=>`<form method="post" action="/claim"><input type="hidden" name="title" value="${titleId}"><label>Already paid? Enter your library code<input name="code" required maxlength="48" autocomplete="off" spellcheck="false"></label><button>${titleId?'Open selected title':'Open library'}</button>${switching?'<button class="secondary" name="transfer" value="yes">Switch to this device</button>':''}</form>`;
+const login=(switching=false,titleId='',purchase='')=>`<section class="sign-in"><h1>Watch and listen on KobeWiFi</h1><p>Included with an active WiFi pass. No separate streaming charge.</p>${purchase?`<a class="action" href="${escape(purchase)}">Go to checkout</a>`:''}${claimForm(switching,titleId)}</section>`;
+const purchaseSheet=base=>`<dialog id="pass-gate" aria-labelledby="gate-title"><h2 id="gate-title">Get a WiFi pass to play</h2>
+<p>Selected: <b id="gate-selection"></b></p><p>Music and movies are included with an active pass.</p>
+${base?`<p><a class="action" data-checkout="${escape(base)}" href="${escape(base)}">Go to checkout</a></p>`:'<p>Online checkout isn’t available at this site yet.</p>'}
+${claimForm()}<p><button class="secondary" type="button" data-close>Keep browsing</button></p></dialog><script src="/browse.js" defer></script>`;
+const balancePanel=(pass,now)=>{
+ const balance=dataBalanceView(pass,now);
+ return balance?`<dl class="pass-balances" aria-label="Data remaining"><div><dt>Roaming (internet)</dt><dd>${escape(balance.roaming)}</dd></div><div><dt>Streaming (local)</dt><dd>${escape(balance.streaming)}</dd></div></dl>`:'';
+};
 const posterType=file=>/\.webp$/i.test(file)?'image/webp':/\.png$/i.test(file)?'image/png':'image/jpeg';
 const safePoster=/^[a-zA-Z0-9][a-zA-Z0-9 _.-]{0,175}\.(?:jpe?g|webp|png)$/i;
 const category=item=>typeof item.genre==='string'&&item.genre.trim()?item.genre.trim().slice(0,50):'Local films';
@@ -36,7 +62,7 @@ const blurb=item=>typeof item.description==='string'?escape(item.description.sli
 const playerCheck=`const player=document.querySelector('video,audio'),warning=document.querySelector('#notice');
 let ticker=setInterval(async()=>{try{const r=await fetch('/session',{cache:'no-store'});if(r.status!==403)return;clearInterval(ticker);player.pause();player.removeAttribute('src');player.load();warning.textContent='This pass moved to another device or expired. Return to the library to sign in.';}catch{}},4000);`;
 
-function catalogue(entries,view,q,pageNumber){
+function catalogue(entries,view,q,pageNumber,{guest=false,checkout='',balances='',guestArtwork=false}={}){
   const label={movies:'Movies',series:'Series',music:'Music'}[view];
   const nav='<nav class="actions" aria-label="Library sections">'+Object.entries({movies:'Movies',series:'Series',music:'KobeMusic'}).map(([kind,name])=>`<a class="action ${view===kind?'':'secondary'}" ${view===kind?'aria-current="page"':''} href="/?view=${kind}">${name}</a>`).join('')+'</nav>';
   const search=`<form method="get" action="/" role="search"><input name="view" type="hidden" value="${view}"><label>Search ${label.toLowerCase()}<input type="search" name="q" value="${escape(q)}" maxlength="100"></label><button class="secondary">Search</button></form>`;
@@ -45,8 +71,9 @@ function catalogue(entries,view,q,pageNumber){
   const groups=Map.groupBy(filtered.slice((current-1)*size,current*size),x=>x.group||category(x));
   const href=n=>'/?'+escape(new URLSearchParams({view,q,page:String(n)}).toString());
   const pagination=pages>1?`<p class="actions">${current>1?`<a href="${href(current-1)}">Previous page</a>`:''} Page ${current} of ${pages} ${current<pages?`<a href="${href(current+1)}">Next page</a>`:''}</p>`:'';
-  return `<h1>${label}</h1>${nav}<p class="muted"><b>INCLUDED WITH YOUR WIFI PASS</b> · Plays from this site’s local library.</p>${search}`+
-    (count?[...groups].map(([name,items])=>`<section><h2>${escape(name)}</h2><div class="cards">${items.map(m=>`<article class="card"><a class="cover" href="/watch/${m.id}" aria-label="Play ${escape(m.title)}">${m.poster?`<img src="/poster/${m.id}" alt="" loading="lazy">`:'<span aria-hidden="true">▶</span>'}</a><a class="title" href="/watch/${m.id}">${escape(m.title)}</a></article>`).join('')}</div></section>`).join(''):`<p>${q?'No matches.':'No titles available in this section.'}</p>`)+pagination;
+  const pick=m=>guest?` data-pick="${m.id}" data-title="${escape(m.title)}"`:'';
+  return `<h1>${label}</h1>${nav}${balances}<p class="muted"><b>INCLUDED WITH YOUR WIFI PASS</b> · Plays from this site’s local library.</p>${search}`+
+    (count?[...groups].map(([name,items])=>`<section><h2>${escape(name)}</h2><div class="cards">${items.map(m=>`<article class="card"><a class="cover" href="/watch/${m.id}"${pick(m)} aria-label="Play ${escape(m.title)}">${m.poster&&(!guest||guestArtwork)?`<img src="/poster/${m.id}" alt="" loading="lazy">`:'<span aria-hidden="true">▶</span>'}</a><a class="title" href="/watch/${m.id}"${pick(m)}>${escape(m.title)}</a></article>`).join('')}</div></section>`).join(''):`<p>${q?'No matches.':'No titles available in this section.'}</p>`)+pagination+(guest?purchaseSheet(checkout):'');
 }
 function selectRange(value,size){
   if(!value)return null;
@@ -88,7 +115,8 @@ export async function createLibrary({mediaDir,configPath,secureCookie=true,now=D
       const code=req.headers.cookie?.match(/(?:^|;\s*)kw_library=([a-f0-9]{48})(?:;|$)/)?.[1];
       const session=code?sessions.get(digest(code)):null;
       const pass=session&&passes.get(session.passHash);
-      if(url.pathname==='/player.js'&&req.method==='GET')return send(res,200,playerCheck,{'Content-Type':'application/javascript; charset=utf-8'});
+      if(url.pathname==='/browse.js'&&req.method==='GET')return send(res,200,browseScript,{'Content-Type':'application/javascript; charset=utf-8'});
+      if(url.pathname==='/player.js'&&req.method==='GET')return send(res,200,playerCheck+'\n'+positionScript,{'Content-Type':'application/javascript; charset=utf-8'});
       if(url.pathname==='/session'&&req.method==='GET')return send(res,pass?204:403);
       if(url.pathname==='/claim'&&req.method==='POST'){
         if(req.headers['sec-fetch-site']==='cross-site'||!(req.headers['content-type']||'').startsWith('application/x-www-form-urlencoded'))return send(res,403,'Invalid request');
@@ -97,11 +125,11 @@ export async function createLibrary({mediaDir,configPath,secureCookie=true,now=D
         const form=new URLSearchParams(raw), entered=form.get('code'), titleId=mediaIntent(form.get('title'));
         const returnPath=titleId?'/watch/'+titleId+'?resume=1':'/';
         const claim=entered&&passPattern.test(entered)?passes.get(digest(entered)):null;
-        if(!claim||claim.expiresAt<=now())return render(res,'<p role="alert">Code is invalid or expired.</p>'+login(false,titleId),403);
+        if(!claim||claim.expiresAt<=now())return render(res,'<p role="alert">Code is invalid or expired.</p>'+login(false,titleId,checkoutLink(cfg.checkoutUrl,titleId)),403);
         const account=typeof claim.accountId==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(claim.accountId)?'account:'+claim.accountId:'pass:'+claim.hash;
         const previous=active.get(account);
         if(previous&&previous===session&&session.passHash===claim.hash)return send(res,303,'',{'Location':returnPath});
-        if(previous&&previous!==session&&form.get('transfer')!=='yes')return render(res,'<p role="alert">This pass is already open on another device. Re-enter the code and choose “Switch to this device” to sign that device out.</p>'+login(true,titleId),409);
+        if(previous&&previous!==session&&form.get('transfer')!=='yes')return render(res,'<p role="alert">This pass is already open on another device. Re-enter the code and choose “Switch to this device” to sign that device out.</p>'+login(true,titleId,checkoutLink(cfg.checkoutUrl,titleId)),409);
         if(session)invalidate(session);
         invalidate(previous);
         const token=randomBytes(24).toString('hex'), tokenHash=digest(token);
@@ -112,17 +140,18 @@ export async function createLibrary({mediaDir,configPath,secureCookie=true,now=D
         return send(res,303,'',{'Location':returnPath,'Set-Cookie':`${cookie}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${seconds}${secureCookie?'; Secure':''}`});
       }
       if(url.pathname==='/'&&req.method==='GET'){
-        if(!pass)return render(res,login());
+        if(!pass&&cfg.browseBeforePass!==true)return render(res,login());
         const requested=url.searchParams.get('view');
         const view=['movies','series','music'].includes(requested)?requested:'movies';
         const q=(url.searchParams.get('q')||'').slice(0,100).trim();
         const pageNumber=Math.max(1,Number.parseInt(url.searchParams.get('page'),10)||1);
-        return render(res,catalogue([...manual,...await drives()],view,q,pageNumber));
+        return render(res,catalogue([...manual,...await drives()],view,q,pageNumber,{guest:!pass,checkout:checkoutLink(cfg.checkoutUrl,''),balances:balancePanel(pass,now()),guestArtwork:cfg.browseBeforePass===true&&cfg.browseArtwork===true}));
       }
       const match=/^\/(files|stream|watch|poster)\/([a-z0-9-]+)$/.exec(url.pathname);
       if(!match||!['GET','HEAD'].includes(req.method))return send(res,404,'Not found');
       const [,mode,id]=match;
-      if(!pass)return mode==='watch'?render(res,login(false,mediaIntent(id)),403):send(res,403,'An active KobeWiFi pass is required.');
+      const guestCover=mode==='poster'&&cfg.browseBeforePass===true&&cfg.browseArtwork===true;
+      if(!pass&&!guestCover)return mode==='watch'?render(res,login(false,mediaIntent(id),checkoutLink(cfg.checkoutUrl,mediaIntent(id))),403):send(res,403,'An active KobeWiFi pass is required.');
       const item=manual.find(m=>m.id===id)??(await drives()).find(m=>m.id===id);
       if(!item||(item.driveId&&await getStamp(item.volume)!==item.driveId))return send(res,404,'Not found');
       if(mode==='watch'){
@@ -145,17 +174,17 @@ export async function createLibrary({mediaDir,configPath,secureCookie=true,now=D
       }
       if(!file)return send(res,404,'Not found');
       const meta=await stat(file).catch(e=>{if(['ENOENT','ENOTDIR','EIO','ENODEV'].includes(e.code))return null;throw e;});
-      if(!meta?.isFile()||meta.size===0||(mode==='poster'&&item.root&&meta.size>5_000_000))return send(res,404,'Not found');
-      if(pass.expiresAt<=now()||active.get(session.account)!==session)return send(res,403,'Pass expired or moved.');
+      if(!meta?.isFile()||meta.size===0||(mode==='poster'&&meta.size>5_000_000))return send(res,404,'Not found');
+      if(!guestCover&&(pass.expiresAt<=now()||active.get(session.account)!==session))return send(res,403,'Pass expired or moved.');
       const range=selectRange(req.headers.range,meta.size);
       if(range===false)return send(res,416,'Invalid range',{'Content-Range':'bytes */'+meta.size});
       const [start,end]=range||[0,meta.size-1];
-      if(req.method==='GET'&&(openTransfers>=maxTransfers||session.streams.size>=2))return send(res,429,'The library is busy. Try again shortly.',{'Retry-After':'5'});
+      if(req.method==='GET'&&(openTransfers>=maxTransfers||(!guestCover&&session.streams.size>=2)))return send(res,429,'The library is busy. Try again shortly.',{'Retry-After':'5'});
       const fd=req.method==='GET'?await open(file,'r').catch(()=>null):null;
       if(req.method==='GET'&&!fd)return send(res,404,'Not found');
-      if(req.method==='GET'&&(pass.expiresAt<=now()||active.get(session.account)!==session||openTransfers>=maxTransfers||session.streams.size>=2)){
+      if(req.method==='GET'&&((!guestCover&&(pass.expiresAt<=now()||active.get(session.account)!==session||session.streams.size>=2))||openTransfers>=maxTransfers)){
         await fd.close();
-        return send(res,pass.expiresAt<=now()||active.get(session.account)!==session?403:429,'Try reopening the library.');
+        return send(res,!guestCover&&(pass.expiresAt<=now()||active.get(session.account)!==session)?403:429,'Try reopening the library.');
       }
       res.writeHead(range?206:200,{...headers,'Content-Type':mode==='poster'?posterType(file):(item.mime||'video/mp4'),'Content-Length':end-start+1,
         'Accept-Ranges':'bytes',...(mode==='files'?{'Content-Disposition':`attachment; filename="${item.id}.mp4"`}:{}),
@@ -163,9 +192,9 @@ export async function createLibrary({mediaDir,configPath,secureCookie=true,now=D
       if(req.method==='HEAD')return res.end();
       const stream=fd.createReadStream({start,end});
       openTransfers++;
-      session.streams.add(stream);
-      const timer=setTimeout(()=>stream.destroy(Error('WiFi pass expired')),Math.min(2**31-1,Math.max(1,pass.expiresAt-now())));
-      try{await pipeline(stream,res);}catch{if(!res.destroyed)res.destroy();}finally{clearTimeout(timer);openTransfers--;session.streams.delete(stream);}
+      session?.streams.add(stream);
+      const timer=setTimeout(()=>stream.destroy(Error('WiFi pass expired')),guestCover?15000:Math.min(2**31-1,Math.max(1,pass.expiresAt-now())));
+      try{await pipeline(stream,res);}catch{if(!res.destroyed)res.destroy();}finally{clearTimeout(timer);openTransfers--;session?.streams.delete(stream);}
 
     }catch{if(!res.headersSent)send(res,503,'Local library unavailable.');else res.destroy();}
   });

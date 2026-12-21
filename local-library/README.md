@@ -54,3 +54,34 @@ For LAN testing follow the HTTPS instructions above. On a phone, turn off
 mobile data, open the hotspot's private media address, then disconnect WAN
 while the router and server stay on. Play one movie and one song, seek, and
 verify a second device cannot play without transferring the pass.
+
+## Browse before playing (pilot, off by default)
+
+On the private hotspot-facing HTTPS library, the operator can enable
+`"browseBeforePass": true` for approved, rights-cleared catalogue folders.
+Guests can browse, search, and see titles and categories without logging in.
+Opt into guest-readable cover art separately with `"browseArtwork": true`;
+this does not grant access to streaming or download URLs. Keep unpublished
+media out of the configured roots and do not expose the server publicly.
+
+When a guest taps a title, it opens a short pass dialog. Set
+`"checkoutUrl"` only to the operator's real, trusted HTTPS checkout endpoint;
+otherwise the dialog states that online checkout is unavailable. The only
+intent sent there is the opaque `resume_title` ID. Checkout must retain this
+intent on its own order, independently verify paid status and entitlement,
+and form the return destination using the known local library origin and a
+validated title ID. Treat the intent as neither an entitlement nor a
+redirect URL. The existing manual code claim resumes the selected title
+with no extra browsing and does not accept a client-supplied paid flag.
+Automatic delivery of the verified entitlement from the payment portal to
+the local library is not part of this pilot. On the same browser tab, the
+player restores the previous position for that title when media metadata is
+available; cross-device position sync isn't implemented.
+
+For the authenticated library view, only verified, active, unexpired passes
+priced strictly above TSh 5,000 may display remaining data; other passes do
+not display data balances. `Roaming (internet)` and `Streaming (local)`
+are distinct values, shown only when both counters come from trusted,
+customer-scoped accounting. The isolated tests use example counters of
+3 GB and 100 GB; these are not bundle sizes or production usage. The
+RouterOS and media metering ledgers are not connected by this change.
