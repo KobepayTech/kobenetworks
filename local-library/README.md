@@ -73,7 +73,7 @@ and form the return destination using the known local library origin and a
 validated title ID. Treat the intent as neither an entitlement nor a
 redirect URL. The existing manual code claim resumes the selected title
 with no extra browsing and does not accept a client-supplied paid flag.
-Automatic delivery of the verified entitlement from the payment portal to
+With checkoutUrl alone, automatic delivery from the payment portal to
 the local library is not part of this pilot. On the same browser tab, the
 player restores the previous position for that title when media metadata is
 available; cross-device position sync isn't implemented.
@@ -85,3 +85,43 @@ are distinct values, shown only when both counters come from trusted,
 customer-scoped accounting. The isolated tests use example counters of
 3 GB and 100 GB; these are not bundle sizes or production usage. The
 RouterOS and media metering ledgers are not connected by this change.
+
+
+## Short previews and verified mobile checkout
+
+Use Node 24 and install FFmpeg and FFprobe on the media host. In the
+existing private config enable browseBeforePass and browseArtwork and add
+an absolute previewFolder outside all scanned media folders. Only include
+media approved for public previews. Run the following with the same
+KOBE_LIBRARY_CONFIG, KOBE_APPROVED_DRIVES and KOBE_MEDIA_ROOT settings as
+the server, from local-library.
+
+    node server.mjs --prepare-previews
+    node --test *.test.mjs
+    node server.mjs
+
+Rerun preparation after changes. It skips files shorter than ten seconds
+and makes separate samples of at most 20 percent or 15 seconds, whichever
+is shorter. Missing samples leave the title playable with a pass. Keep
+the preview folder private and writable only by the service. Remove
+obsolete cached files offline. The library root searches all sections.
+Use /?view=movies or /?view=music for direct links. Permit the HTTPS
+library origin in the hotspot before login. Keep the operator console
+private. Preserve the public Host header at the reverse proxy.
+
+Direct mobile checkout is optional. It requires the six-plan PalmPesa
+operator worker from codex/palmpesa-single-submit (5f07de6), its D1
+ledger and merchant configuration behind Cloudflare Access. Configure
+a dedicated service token limited to the three /api/palm paths in Access.
+Set KOBE_CHECKOUT_ORIGIN to the HTTPS operator origin, KOBE_ACCESS_ID and
+KOBE_ACCESS_SECRET to its service credentials, and KOBE_SITE to 0, 1 or 2.
+Never put these in a portal or public folder. Keep the price menu and
+plan order identical to planList. Legacy four-plan checkout is rejected.
+Without this service, the separate checkoutUrl and code flow remains.
+Enable direct requests only after arranging internet provisioning for
+paid customers. This server grants media access only. It does not issue
+RouterOS sessions. The operator must reconcile uncertain orders before
+a retry. Use a single process and protect the SQLite receipt file beside
+the private config. Pending orders last up to 24 hours in the same browser.
+Clearing cookies loses access. Verified media passes last for the purchased
+duration from confirmation. A browser may require a final tap to play.
